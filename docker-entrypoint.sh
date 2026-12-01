@@ -28,6 +28,36 @@ detect_replica_number() {
     return 1
 }
 
+# Setup fake GPU devices when GPU_ENABLE=fake
+setup_fake_gpu() {
+    echo "---> Setting up fake GPU devices for testing..."
+    
+    # Create fake nvidia device directory
+    mkdir -p /dev/nvidia-fake
+    
+    # Create fake nvidia devices (c=195 is the NVIDIA char device major number)
+    for i in {0..7}; do
+        if [ ! -e /dev/nvidia${i} ]; then
+            mknod /dev/nvidia${i} c 195 ${i} 2>/dev/null || true
+            chmod 666 /dev/nvidia${i}
+        fi
+    done
+    
+    # Create fake nvidiactl
+    if [ ! -e /dev/nvidiactl ]; then
+        mknod /dev/nvidiactl c 195 255 2>/dev/null || true
+        chmod 666 /dev/nvidiactl
+    fi
+    
+    # Create fake nvidia-uvm
+    if [ ! -e /dev/nvidia-uvm ]; then
+        mknod /dev/nvidia-uvm c 243 0 2>/dev/null || true
+        chmod 666 /dev/nvidia-uvm
+    fi
+    
+    echo "---> ✓ Fake GPU devices created (testing mode)"
+}
+
 echo "---> Starting the MUNGE Authentication service (munged) ..."
 gosu munge /usr/sbin/munged
 
@@ -62,6 +92,11 @@ fi
 
 if [ "$1" = "slurmctld" ]
 then
+
+    # Setup fake GPU if enabled globally
+    if [ "${GPU_ENABLE}" = "fake" ]; then
+        setup_fake_gpu
+    fi
 
     if [ "$SSH_ENABLE" = "true" ]
     then
@@ -186,11 +221,18 @@ then
     hostname "${NODE_NAME}"
 
     echo "---> Dynamic GPU worker registering as: ${NODE_NAME}"
-    echo "---> Starting slurmd in dynamic GPU registration mode (-Z)..."
-
-    GPU_COUNT=$(nvidia-smi --query-gpu=count --format=csv,noheader | head -n1)
+    
+    # Setup fake GPU devices if GPU_ENABLE=fake, otherwise use real GPU detection
+    if [ "${GPU_ENABLE}" = "fake" ]; then
+        setup_fake_gpu
+        GPU_COUNT=${FAKE_GPU_COUNT:-1}
+        echo "---> Starting slurmd with FAKE GPU mode (${GPU_COUNT} fake GPUs)..."
+    else
+        GPU_COUNT=$(nvidia-smi --query-gpu=count --format=csv,noheader | head -n1)
+        echo "---> Detected ${GPU_COUNT} real NVIDIA GPUs"
+    fi
     exec /usr/sbin/slurmd -Z -Dvvv \
-        --conf "Feature=gpu Gres=gpu:nvidia:${GPU_COUNT}"
+        --conf "Feature=gpu Gres=gpu:${GPU_COUNT}"
 fi
 
 exec "$@"

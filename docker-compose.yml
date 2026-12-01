@@ -152,8 +152,15 @@ services:
     deploy:
       replicas: ${CPU_WORKER_COUNT:-2}
 
-  # GPU compute node (NVIDIA)
-  # Requires: GPU_ENABLE=true in .env and nvidia-container-toolkit installed on host
+  # GPU compute node
+  # Three modes:
+  #   1. GPU_ENABLE=false  : GPU disabled (default)
+  #   2. GPU_ENABLE=fake   : Fake GPUs for testing (mknod devices, no hardware needed)
+  #   3. GPU_ENABLE=true   : Real NVIDIA GPUs (requires nvidia-container-toolkit on host)
+  #
+  # To use: Set GPU_ENABLE in .env, then start with: docker compose --profile gpu up -d
+  # Or set GPU_ENABLE=true in .env, then: make up (auto-enables gpu profile)
+  # Scale with: make scale-gpu-workers N=2
   gpu-worker:
     image: slurm-docker-cluster:${SLURM_VERSION:-26.05.5}
     init: true

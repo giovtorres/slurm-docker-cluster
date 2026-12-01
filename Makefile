@@ -1,4 +1,4 @@
-.PHONY: help build build-no-cache up start down clean logs test test-monitoring test-gpu test-ondemand status shell logs-slurmctld logs-slurmdbd update-slurm reload-slurm version set-version build-all test-all test-version rebuild jobs quick-test run-examples scale-cpu-workers scale-gpu-workers
+.PHONY: help build build-no-cache up start down clean logs test test-integration test-quick test-monitoring test-gpu test-ondemand status shell logs-slurmctld logs-slurmdbd logs-mysql logs-slurmrestd logs-workers logs-all update-slurm reload-slurm version set-version build-all test-all test-version rebuild jobs quick-test run-examples scale-cpu-workers scale-gpu-workers clean-logs list-volumes inspect gpu-info
 
 # Default target
 .DEFAULT_GOAL := help
@@ -58,6 +58,8 @@ help:  ## Show this help message
 	@echo "Development & Testing:"
 	@printf "  ${CYAN}%-15s${RESET} %s\n" "shell" "Open shell in slurmctld"
 	@printf "  ${CYAN}%-15s${RESET} %s\n" "test" "Run test suite"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "test-integration" "Run comprehensive integration tests (8 tests)"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "test-quick" "Run quick 1-job test"
 	@printf "  ${CYAN}%-15s${RESET} %s\n" "test-monitoring" "Run monitoring profile tests"
 	@printf "  ${CYAN}%-15s${RESET} %s\n" "test-gpu" "Run GPU profile tests"
 	@printf "  ${CYAN}%-15s${RESET} %s\n" "test-ondemand" "Run Open OnDemand profile tests"
@@ -78,7 +80,15 @@ help:  ## Show this help message
 	@echo "  make scale-gpu-workers N=2"
 	@echo "  make test-version VER=25.11.8"
 	@echo ""
-	@echo "Monitoring:"
+	@echo "Cluster Inspection & Logs:"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "inspect" "Show cluster configuration"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "gpu-info" "Show GPU/GRES configuration"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "list-volumes" "List SLURM Docker volumes"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "logs-all" "Show all container logs (follow)"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "logs-mysql" "Show MySQL logs"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "logs-slurmrestd" "Show slurmrestd logs"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "logs-workers" "Show worker node logs"
+	@printf "  ${CYAN}%-15s${RESET} %s\n" "clean-logs" "Clean old log files"
 	@echo "  Enable:  Set ELASTICSEARCH_HOST=http://elasticsearch:9200 in .env"
 	@echo "  Disable: Comment out or remove ELASTICSEARCH_HOST from .env"
 	@echo ""
@@ -111,6 +121,12 @@ logs:  ## Show container logs
 
 test:  ## Run test suite
 	./test_cluster.sh
+
+test-integration:  ## Run comprehensive integration test suite
+	./tests/test-integration.sh
+
+test-quick:  ## Run quick 1-job test
+	./tests/test-quick.sh
 
 test-monitoring:  ## Run monitoring profile test suite
 	./test_monitoring.sh
@@ -276,3 +292,36 @@ test-all:  ## Run test suite against all supported versions
 	echo "========================================";
 
 rebuild: clean build up status
+
+clean-logs:  ## Rotate and clean old log files
+	@echo "Cleaning SLURM logs..."
+	@docker exec slurmctld bash -c "find /var/log/slurm -type f -mtime +7 -delete 2>/dev/null || true"
+	@echo "✓ Old logs cleaned"
+
+list-volumes:  ## List all SLURM Docker volumes
+	@docker volume ls | grep slurm || echo "No SLURM volumes found"
+
+inspect:  ## Inspect cluster configuration
+	@echo "=== Cluster Configuration ==="
+	@docker exec slurmctld cat /etc/slurm/slurm.conf | head -30
+
+gpu-info:  ## Show GPU configuration
+	@docker exec slurmctld cat /etc/slurm/gres.conf 2>/dev/null || echo "No gres.conf configured"
+
+logs-all:  ## Show all container logs (follow)
+	docker compose logs -f
+
+logs-mysql:  ## Show MySQL logs
+	docker compose logs -f mysql
+
+logs-slurmdbd:  ## Show slurmdbd logs
+	docker compose logs -f slurmdbd
+
+logs-slurmctld:  ## Show slurmctld logs
+	docker compose logs -f slurmctld
+
+logs-slurmrestd:  ## Show slurmrestd logs
+	docker compose logs -f slurmrestd
+
+logs-workers:  ## Show worker node logs
+	docker compose logs -f cpu-worker

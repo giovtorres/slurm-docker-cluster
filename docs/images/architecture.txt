@@ -1,0 +1,157 @@
+SLURM CLUSTER ARCHITECTURE - Container Topology
+=================================================
+
+                    ┌─────────────────────────────────────┐
+                    │  Docker Bridge Network (172.18.0.0) │
+                    └─────────────────────────────────────┘
+                                      │
+                 ┌────────────────────┼────────────────────┐
+                 │                    │                    │
+                 ▼                    ▼                    ▼
+         ┌────────────────┐   ┌────────────────┐  ┌────────────────┐
+         │   slurmctld    │   │    slurmdbd    │  │     MySQL      │
+         │  (Scheduler)   │───►  (Accounting)  │◄─►   (Database)   │
+         │                │   │                │  │                │
+         │ Port: 6817     │   │ Port: 6819     │  │ Port: 3306     │
+         │ State: Leader  │   │ State: Slave   │  │ State: Store   │
+         └────────────────┘   └────────────────┘  └────────────────┘
+                 │                    │
+                 │            ┌──────┬┴────┐
+                 │            │      │     │
+         ┌───────▼────────────▼──────┴─────────────┐
+         │      Shared Config & Storage Volumes     │
+         ├─────────────────────────────────────────┤
+         │  /etc/slurm/        (slurmctld config) │
+         │  /var/lib/slurm/    (SLURM state)      │
+         │  /var/log/slurm/    (Daemon logs)      │
+         │  /var/lib/mysql/    (Accounting DB)    │
+         │  /data/             (Job outputs)      │
+         │  /etc/munge/        (Security tokens)  │
+         └─────────────────────────────────────────┘
+                 │
+     ┌───────────┼───────────┬──────────────┐
+     │           │           │              │
+     ▼           ▼           ▼              ▼
+ ┌────────┐ ┌────────┐ ┌────────┐ ┌──────────────┐
+ │ slurmd │ │ slurmd │ │ slurmd │ │  ... slurmd  │
+ │ (c1)   │ │ (c2)   │ │ (c3)   │ │  (c4...cN)   │
+ │ 6818   │ │ 6818   │ │ 6818   │ │  6818        │
+ └────────┘ └────────┘ └────────┘ └──────────────┘
+  Node 1    Node 2    Node 3      Additional Nodes
+
+CONTAINER RELATIONSHIPS
+======================
+
+slurmctld (172.18.0.2)
+  ├─ Listens on port 6817 for job submissions (squeue, sbatch, scancel)
+  ├─ Talks to slurmdbd via RPC for accounting
+  ├─ Talks to slurmd on each node via RPC for job scheduling
+  └─ Reads/writes shared config (/etc/slurm/)
+
+slurmdbd (172.18.0.3)
+  ├─ Listens on port 6819 for accounting requests from slurmctld
+  ├─ Connects to MySQL (172.18.0.4) for persistent storage
+  └─ Logs job accounting and history
+
+MySQL (172.18.0.4)
+  ├─ Listens on port 3306 for queries from slurmdbd
+  ├─ Stores job tables (jobs, job_steps, assoc_table, etc.)
+  └─ Persists across container restarts (Docker volume)
+
+slurmd on c1 (172.18.0.5)
+  ├─ Listens on port 6818 for job execution commands from slurmctld
+  ├─ Executes job scripts in isolated cgroups
+  ├─ Mounts shared /data volume for job outputs
+  └─ Reports node status back to slurmctld
+
+slurmd on c2 (172.18.0.6)
+  └─ (Same as c1; dynamically scaled)
+
+VOLUME MOUNTS (Per Container)
+=============================
+
+slurmctld:
+  -v slurm_etc:/etc/slurm                 (RO: config)
+  -v slurm_var:/var/lib/slurm             (RW: state)
+  -v slurm_log:/var/log/slurm             (RW: logs)
+  -v slurm_data:/data                     (RW: job data)
+  -v munge_etc:/etc/munge                 (RO: security)
+
+slurmdbd:
+  -v slurm_etc:/etc/slurm                 (RO: config)
+  -v slurm_var:/var/lib/slurm             (RW: state)
+  -v slurm_log:/var/log/slurm             (RW: logs)
+
+mysql:
+  -v slurm_var:/var/lib/mysql             (RW: DB files)
+  -v slurm_log:/var/log/mysql             (RW: logs)
+
+slurmd (each node):
+  -v slurm_etc:/etc/slurm                 (RO: config)
+  -v slurm_data:/data                     (RW: job outputs)
+  -v munge_etc:/etc/munge                 (RO: security)
+
+NETWORK FLOW: Job Submission Example
+====================================
+
+User on host:
+  $ docker exec slurmctld sbatch job.sh
+                            │
+                            ▼
+       [sbatch in slurmctld container]
+         └─ Reads job.sh
+         └─ Parses #SBATCH directives
+         └─ Submits JobDesc to slurmctld daemon via socket
+                            │
+                            ▼
+       [slurmctld scheduler loop]
+         └─ Receives job submission
+         └─ Checks node availability
+         └─ Allocates job to c1 (or c2)
+         └─ Sends RPC to slurmd on c1
+         └─ Logs to slurmdbd
+                            │
+         ┌──────────────────┼──────────────────┐
+         │                  │                  │
+         ▼                  ▼                  ▼
+      slurmdbd          slurmd on c1         User
+      (172.18.0.3)      (172.18.0.5)        (host)
+      
+      Receives:          Receives:           [waits]
+      "Job 1 state"     "Execute job 1"      
+      ───insert──→      ──execute──→
+      MySQL            /data/job.sh
+      (persist)        (output to
+                       /data/slurm-1.out)
+                            │
+                            └─→ Reports completion to slurmctld
+                            
+User:
+  $ cat /data/slurm-1.out        [Host accesses output via volume mount]
+
+SCALING: Dynamic Node Addition
+===============================
+
+Initial:
+  docker-compose up -d           (2 nodes: c1, c2)
+
+Add nodes:
+  docker-compose up -d --scale slurmd=5
+
+Result:
+  Existing: c1, c2 (keep running)
+  New: c3, c4, c5 (started)
+  
+  Each new slurmd:
+    1. Registers with slurmctld via RPC
+    2. Becomes "idle" after ~30 seconds
+    3. Available for new job submissions
+    4. Uses shared config & volumes
+
+Remove nodes:
+  docker-compose up -d --scale slurmd=2
+  
+  Result:
+    Excess containers (c3, c4, c5) stopped
+    c1, c2 continue running
+    Running jobs on excess nodes are terminated (slurmctld drains first)

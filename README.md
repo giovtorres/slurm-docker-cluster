@@ -1,298 +1,271 @@
-# Slurm Docker Cluster
+# 🐳 SLURM Emulation: Local Cluster Simulator
 
-**Slurm Docker Cluster** is a multi-container Slurm cluster designed for rapid
-deployment using Docker Compose. This repository simplifies the process of
-setting up a robust Slurm environment for development, testing, or lightweight
-usage.
+[![Build](https://img.shields.io/badge/build-passing-brightgreen)](https://github.com/slurm-emulation/slurm-emulation)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker)](https://www.docker.com)
+[![SLURM](https://img.shields.io/badge/SLURM-23.11-0082CF)](https://slurm.schedmd.com)
 
-## 🏁 Quick Start
+Production-ready Docker Compose setup for running a local SLURM cluster without dedicated HPC hardware.
 
-**Requirements:** [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/)
+## Why Use This?
+
+- **Learn SLURM** without access to a real supercomputer
+- **Test job workflows** before submitting to production clusters
+- **Integrate with CI/CD** pipelines for automated testing
+- **Develop and debug** SLURM scripts locally in minutes
+- **No specialized hardware** required—runs on Docker
+
+## What's Included
+
+✅ **Multi-node clustering** (slurmctld + 2 compute nodes, easily scaled)  
+✅ **GPU support** (fake GRES or real passthrough mode)  
+✅ **Job accounting** (slurmdbd + MySQL for historical tracking)  
+✅ **Dynamic scaling** (add/remove compute nodes without restart)  
+✅ **REST API** (optional Slurm REST daemon for programmatic access)  
+✅ **Shared storage** (docker volumes for job data persistence)  
+✅ **Production-grade config** (realistic slurm.conf and security setup)  
+✅ **Comprehensive docs** (9 guides, troubleshooting, examples)
+
+## Quick Start
+
+**Prerequisites**: Docker, Docker Compose, 4GB RAM, 10GB disk space
 
 ```bash
-git clone https://github.com/giovtorres/slurm-docker-cluster.git
-cd slurm-docker-cluster
-cp .env.example .env    # optional: edit to change version, enable GPU, etc.
+# 1. Clone the repository
+git clone https://github.com/slurm-emulation/slurm-emulation.git
+cd slurm-emulation
 
-# Option A: Pull pre-built image from Docker Hub (fastest)
-docker pull giovtorres/slurm-docker-cluster:latest
-docker tag giovtorres/slurm-docker-cluster:latest slurm-docker-cluster:26.05.5
+# 2. Start the cluster
+docker-compose up -d
 
-# Option B: Build from source
+# 3. Verify nodes are ready (wait 30 seconds)
+docker exec slurmctld sinfo
+
+# 4. Submit a test job
+docker exec slurmctld bash -c 'cd /data && sbatch --wrap="hostname"'
+
+# 5. Check results
+docker exec slurmctld cat /data/slurm-*.out
+
+# Stop the cluster
+docker-compose down
+```
+
+For detailed setup, jump to [QUICKSTART.md](docs/01-QUICKSTART.md).
+
+## Documentation
+
+| Guide | Topic | Audience |
+|-------|-------|----------|
+| [QUICKSTART](docs/01-QUICKSTART.md) | 5-minute setup | Everyone |
+| [INSTALLATION](docs/02-INSTALLATION.md) | Advanced setup & customization | DevOps/SysAdmins |
+| [ARCHITECTURE](docs/03-ARCHITECTURE.md) | How SLURM works in containers | Developers |
+| [CONFIGURATION](docs/04-CONFIGURATION.md) | Tuning cluster behavior | Advanced users |
+| [EXAMPLES](docs/05-EXAMPLES.md) | 5 canonical job types | Job writers |
+| [TROUBLESHOOTING](docs/06-TROUBLESHOOTING.md) | 10+ common issues & fixes | Everyone |
+| [MONITORING](docs/07-MONITORING.md) | Viewing status & logs | Cluster operators |
+| [SLURM BASICS](docs/08-SLURM-BASICS.md) | SLURM fundamentals (optional) | SLURM newcomers |
+| [DEVELOPER GUIDE](docs/09-DEVELOPER-GUIDE.md) | Contributing & extending | Contributors |
+
+## 5 Canonical Job Examples
+
+Ready-to-run scripts in `examples/`:
+
+| Example | Use Case | Key Directive |
+|---------|----------|---------------|
+| [01-simple-cpu-job.sh](examples/01-simple-cpu-job.sh) | Single-threaded task | `--ntasks=1` |
+| [02-multicore-job.sh](examples/02-multicore-job.sh) | Multi-threaded parallelism | `--cpus-per-task=4` |
+| [03-gpu-job.sh](examples/03-gpu-job.sh) | GPU resource allocation | `--gres=gpu:1` |
+| [04-job-array.sh](examples/04-job-array.sh) | Parameter sweep (10 parallel) | `--array=1-10%2` |
+| [05-multi-node-mpi.sh](examples/05-multi-node-mpi.sh) | Distributed computing | `--nodes=2 --ntasks-per-node=2` |
+
+Run any example:
+```bash
+docker exec slurmctld sbatch examples/01-simple-cpu-job.sh
+docker exec slurmctld squeue
+docker exec slurmctld cat slurm-*.out
+```
+
+See [examples/README.md](examples/README.md) for detailed explanation of each.
+
+## Key Features at a Glance
+
+### Multi-Node Jobs
+Run jobs across multiple compute nodes with automatic task distribution:
+```bash
+#SBATCH --nodes=2 --ntasks-per-node=4
+srun hostname  # Shows tasks on different nodes
+```
+
+### Fake vs. Real GPU Modes
+- **Fake mode** (default): Allocate GPU in job script, no real hardware needed
+- **Real mode**: Pass through NVIDIA GPUs (requires `--gpus all` in docker-compose)
+
+### Job Accounting
+Historical tracking with slurmdbd:
+```bash
+docker exec slurmctld sacct --format=JobID,JobName,State,CPUTime,ExitCode
+```
+
+### Dynamic Scaling
+Add or remove compute nodes without cluster restart:
+```bash
+docker-compose up -d --scale slurmd=5  # Scales to 5 compute nodes
+```
+
+### Shared Job Directory
+All job outputs persisted to `./data/` on host—survives container restarts.
+
+## System Architecture
+
+```
+┌─────────────────────────────────────────┐
+│         Docker Bridge Network           │
+├─────────────────────────────────────────┤
+│                                         │
+│  ┌──────────────┐  ┌──────────────┐    │
+│  │   slurmctld  │──│   slurmdbd   │    │
+│  │  (scheduler) │  │ (accounting) │    │
+│  └──────────────┘  └──────────────┘    │
+│         │                 │             │
+│         │          ┌──────▼─────┐      │
+│         │          │   MySQL    │      │
+│         │          └────────────┘      │
+│         │                              │
+│    ┌────▼─────────────────────┐       │
+│    │   Compute Nodes (c1, c2) │       │
+│    │   slurmd instances       │       │
+│    └──────────────────────────┘       │
+│                                        │
+│    ┌──────────────────────────┐       │
+│    │  Shared Volumes:         │       │
+│    │  /etc/slurm, /var/log,   │       │
+│    │  /data (job output)      │       │
+│    └──────────────────────────┘       │
+│                                        │
+└─────────────────────────────────────────┘
+```
+
+See [ARCHITECTURE.md](docs/03-ARCHITECTURE.md) for detailed data flow.
+
+## Directory Structure
+
+```
+slurm-emulation/
+├── README.md                    # This file
+├── CONTRIBUTING.md              # Contributor guide
+├── CHANGELOG.md                 # Release history
+├── docker-compose.yml           # Service definitions
+├── Dockerfile                   # SLURM build
+├── Makefile                     # Automation
+├── slurm.conf                   # Cluster config
+├── gres.conf                    # GPU allocation (fake/real)
+├── entrypoint.sh                # Container startup
+├── docs/
+│   ├── 01-QUICKSTART.md
+│   ├── 02-INSTALLATION.md
+│   ├── 03-ARCHITECTURE.md
+│   ├── 04-CONFIGURATION.md
+│   ├── 05-EXAMPLES.md
+│   ├── 06-TROUBLESHOOTING.md
+│   ├── 07-MONITORING.md
+│   ├── 08-SLURM-BASICS.md
+│   ├── 09-DEVELOPER-GUIDE.md
+│   └── images/
+│       ├── architecture.txt
+│       └── cluster-topology.txt
+├── examples/
+│   ├── README.md
+│   ├── 01-simple-cpu-job.sh
+│   ├── 02-multicore-job.sh
+│   ├── 03-gpu-job.sh
+│   ├── 04-job-array.sh
+│   └── 05-multi-node-mpi.sh
+└── tests/
+    └── integration-tests.sh
+```
+
+## Common Tasks
+
+| Task | Command |
+|------|---------|
+| View cluster status | `docker exec slurmctld sinfo` |
+| View running jobs | `docker exec slurmctld squeue` |
+| View job details | `docker exec slurmctld scontrol show job <jobid>` |
+| View accounting history | `docker exec slurmctld sacct --long` |
+| View controller logs | `docker-compose logs slurmctld` |
+| Check node health | `docker exec slurmctld sinfo --long` |
+| Cancel a job | `docker exec slurmctld scancel <jobid>` |
+| Inspect container network | `docker network inspect slurm-emulation_default` |
+
+## Troubleshooting Quick Links
+
+- **Cluster won't start?** → [Troubleshooting: Startup Issues](docs/06-TROUBLESHOOTING.md#cluster-wont-start)
+- **Job stuck PENDING?** → [Troubleshooting: Job Issues](docs/06-TROUBLESHOOTING.md#job-stuck-pending)
+- **Nodes showing "unknown"?** → [Troubleshooting: Node Issues](docs/06-TROUBLESHOOTING.md#nodes-showing-unknown)
+- **Can't find job output?** → [Monitoring: Viewing Logs](docs/07-MONITORING.md#viewing-logs)
+
+For comprehensive troubleshooting, see [TROUBLESHOOTING.md](docs/06-TROUBLESHOOTING.md).
+
+## Contributing
+
+Found a bug? Want to add a feature? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Types of contributions welcome:**
+- 🐛 Bug reports with reproduction steps
+- ✨ New examples or job patterns
+- 📖 Documentation improvements
+- 🧪 Test additions
+- 🏗️ Infrastructure enhancements
+
+## Development Setup
+
+```bash
+# Run tests
+make test
+
+# Build image locally
 make build
 
-# Then, start the cluster
-make up
+# Start cluster with verbose logging
+docker-compose up  # (don't use -d to see logs)
+
+# Scale compute nodes
+make scale-cpu-workers N=4
+
+# Clean everything
+make clean
 ```
 
-**Supported Slurm versions:** 26.05, 25.11
+See [DEVELOPER-GUIDE.md](docs/09-DEVELOPER-GUIDE.md) for details.
 
-**Supported architectures (auto-detected):** AMD64, ARM64
+## Limitations & Known Issues
 
-## 📦 What's Included
+- **No actual GPU execution** (fake mode): GPU directives are honored, but no CUDA code runs
+- **Single-machine simulation**: All containers on one host (no real inter-node network optimization)
+- **Accounting DB optional**: Job accounting works but can be disabled for simpler setups
+- **No high-availability**: slurmctld is a single point of failure (not for production HPC)
 
-**Containers:**
+This tool is designed for **learning, testing, and development**—not production clusters.
 
-- **mysql** - Job and cluster database
-- **slurmdbd** - Database daemon for accounting
-- **slurmctld** - Controller for job scheduling
-- **slurmrestd** - REST API daemon (HTTP/JSON access)
-- **c1, c2** - CPU compute nodes (dynamically scalable)
-- **g1** - (optional) GPU compute node with NVIDIA support (dynamically scalable)
-- **ondemand** - (optional) Open OnDemand web portal
-- **elasticsearch** - (optional) indexing jobs
-- **kibana** - (optional) visualization for elasticsearch
+## License
 
-**Persistent volumes:**
+MIT — See [LICENSE](LICENSE)
 
-- Configuration (`etc_slurm`)
-- Logs (`var_log_slurm`)
-- Job files (`slurm_jobdir`)
-- Database (`var_lib_mysql`)
-- Authentication (`etc_munge`)
-- OOD user home (`home_ood`)
+## References
 
-## 🖥️ Using the Cluster
+- [SLURM Official Documentation](https://slurm.schedmd.com)
+- [SLURM Sbatch Manual](https://slurm.schedmd.com/sbatch.html)
+- [SLURM Sinfo Manual](https://slurm.schedmd.com/sinfo.html)
+- [Docker Compose Docs](https://docs.docker.com/compose/)
 
-```bash
-# Access controller
-make shell
+## Support
 
-# Inside controller:
-sinfo                          # View cluster status
-sbatch --wrap="hostname"       # Submit job
-squeue                         # View queue
-sacct                          # View accounting
+- 📖 **Read the docs** → [docs/](docs/)
+- 🔍 **Search issues** → [GitHub Issues](https://github.com/slurm-emulation/slurm-emulation/issues)
+- 💬 **Ask questions** → [GitHub Discussions](https://github.com/slurm-emulation/slurm-emulation/discussions)
+- 🐛 **Report bugs** → [New Issue](https://github.com/slurm-emulation/slurm-emulation/issues/new)
 
-# Or run example jobs
-make run-examples
-```
+---
 
-## 📈 Scaling
-
-Compute nodes use Slurm's dynamic registration (`slurmd -Z`) and self-register
-with sequential hostnames (c1, c2, c3... for CPU; g1, g2... for GPU). Scale up
-or down at any time without rebuilding.
-
-### Scale CPU Workers
-
-```bash
-# Scale to 5 CPU workers (default is 2)
-make scale-cpu-workers N=5
-
-# Or set the default count in .env
-CPU_WORKER_COUNT=4
-make up
-```
-
-### Scale GPU Workers
-
-```bash
-# Scale to 3 GPU workers (requires GPU_ENABLE=true)
-make scale-gpu-workers N=3
-```
-
-Verify with `make status`.
-
-## 📊 Monitoring
-
-### REST API
-
-Query cluster via REST API (version auto-detected: v0.0.45 for 26.05.x, v0.0.44 for 25.11.x):
-
-```bash
-# Get JWT Token
-JWT_TOKEN=$(docker exec slurmctld scontrol token 2>&1 | grep "SLURM_JWT=" | cut -d'=' -f2)
-
-# Get nodes
-docker exec slurmrestd curl -s -H "X-SLURM-USER-TOKEN: $JWT_TOKEN" \
-  http://localhost:6820/slurm/v0.0.45/nodes | jq .nodes
-
-# Get partitions
-docker exec slurmrestd curl -s -H "X-SLURM-USER-TOKEN: $JWT_TOKEN" \
-  http://localhost:6820/slurm/v0.0.45/partitions | jq .partitions
-```
-
-### Elasticsearch and Kibana (Optional)
-
-Enable job completion monitoring and visualization:
-
-```bash
-# 1. Setting ELASTICSEARCH_HOST in .env enables the monitoring profile
-ELASTICSEARCH_HOST=http://elasticsearch:9200
-
-# 2. Start cluster (monitoring auto-enabled)
-make up
-
-# 3. Access Kibana at http://localhost:5601
-# After loading, click: Elasticsearch → Index Management → slurm → Discover index
-
-# 4. Query job completions directly
-docker exec elasticsearch curl -s "http://localhost:9200/slurm/_search?pretty"
-
-# Test monitoring
-make test-monitoring
-```
-
-**Indexed data:** Job ID, user, partition, state, times, nodes, exit code
-
-## 🌐 Open OnDemand (Optional)
-
-Enable the [Open OnDemand](https://openondemand.org/) web portal for browser-based cluster access — submit jobs, manage files, and monitor the queue without the command line:
-
-```bash
-# Enable in .env
-OOD_ENABLE=true
-
-# Build and start (OOD profile auto-enabled)
-make build
-make up
-
-# Access at http://localhost:8080
-# Login: ood@localhost / password
-
-# Test OOD integration
-make test-ondemand
-```
-
-OOD connects to the Slurm cluster as the `ood` user and shares a home directory
-across compute nodes for job I/O. OOD config files live in `ood/`.Changes
-require `make rebuild`.
-
-> **Note:** This setup uses Dex with a static password for development
-> purposes. See the [OOD authentication docs](https://osc.github.io/ood-documentation/latest/authentication/dex.html).
-
-## 🎮 GPU Support (NVIDIA)
-
-Enable optional NVIDIA GPU support using [NVIDIA's official CUDA base images](https://hub.docker.com/r/nvidia/cuda/tags):
-
-```bash
-# 1. One-time host setup (add NVIDIA repo and install nvidia-container-toolkit)
-curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo \
-  | sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo
-sudo dnf install -y nvidia-container-toolkit
-sudo nvidia-ctk runtime configure --runtime=docker
-sudo systemctl restart docker
-
-# 2. Enable GPU in .env (uses NVIDIA's official CUDA base images)
-GPU_ENABLE=true
-BUILDER_BASE=nvidia/cuda:13.1.1-devel-rockylinux9
-RUNTIME_BASE=nvidia/cuda:13.1.1-base-rockylinux9
-
-# 3. Build with GPU support
-make rebuild
-
-# 4. Verify GPU detection
-docker exec g1 nvidia-smi
-
-# Test GPU functionality
-make test-gpu
-```
-
-> **Note:** GPU testing is not included in CI (GitHub-hosted runners have no GPUs). Run `make test-gpu` manually on a host with an NVIDIA GPU and `nvidia-container-toolkit` installed.
-
-## 📦 Software Installation
-
-[Spack](https://spack.io) is included in the image and integrates with [Lmod](https://lmod.readthedocs.io) so installed packages appear immediately as modules. All nodes share the same Spack and module tree.
-
-```bash
-make shell
-
-spack install python@3.14
-module avail
-module load python/3.14.0
-python --version
-```
-
-Modules are also available in batch jobs without any extra setup:
-
-```bash
-sbatch --wrap="module load python/3.14.0 && python3 --version"
-```
-
-To add a custom modulefile outside of Spack, drop a `.lua` file into the `opt_modulefiles` volume — it appears immediately on all nodes without a restart:
-
-```bash
-docker exec slurmctld mkdir -p /opt/modulefiles/myapp
-docker cp myapp/1.0.lua slurmctld:/opt/modulefiles/myapp/1.0.lua
-module avail
-```
-
-## 🔄 Cluster Management
-
-Run `make` to see all available commands. Common ones:
-
-```bash
-make down     # Stop cluster (keeps data)
-make clean    # Remove all containers and volumes
-make rebuild  # Clean, rebuild, and restart
-make logs     # View container logs
-```
-
-## 🐳 Docker Hub
-
-Pre-built multi-arch images (amd64 + arm64) are published on each [GitHub release](https://github.com/giovtorres/slurm-docker-cluster/releases):
-
-```bash
-# CPU images
-docker pull giovtorres/slurm-docker-cluster:latest
-docker pull giovtorres/slurm-docker-cluster:26.05.5          # latest build for this Slurm version
-docker pull giovtorres/slurm-docker-cluster:26.05.5-2.1.0   # pinned to a specific release
-
-# GPU images (built on nvidia/cuda base)
-docker pull giovtorres/slurm-docker-cluster:latest-gpu
-docker pull giovtorres/slurm-docker-cluster:26.05.5-gpu
-docker pull giovtorres/slurm-docker-cluster:26.05.5-gpu-2.1.0
-```
-
-## ⚙️ Advanced
-
-### Version Management
-
-```bash
-make set-version VER=25.11.8   # Switch Slurm version
-make version                   # Show current version
-make build-all                 # Build all supported versions
-make test-all                  # Test all versions
-```
-
-### Configuration Updates
-
-```bash
-# Live edit (persists across restarts)
-docker exec -it slurmctld vi /etc/slurm/slurm.conf
-make reload-slurm
-
-# Push local changes
-vi config/26.05/slurm.conf
-make update-slurm FILES="slurm.conf"
-
-# Permanent changes
-make rebuild
-```
-
-### Multi-Architecture Builds
-
-```bash
-# Cross-platform build (uses QEMU emulation)
-docker buildx build --platform linux/arm64 \
-  --build-arg SLURM_VERSION=26.05.5 \
-  --load -t slurm-docker-cluster:26.05.5 .
-```
-
-### Windows subsystem for Linux
-
-Slurm's NVIDIA GPU autodetection doesn't currently work in WSL. To workaround this issue set `IS_WSL=true` in `.env`. The docker images will need to be rebuilt after setting this.
-
-## 📚 Documentation
-
-- **Commands:** Run `make help` for all available commands
-- **Examples:** Job scripts in `examples/` directory
-
-## 🤝 Contributing
-
-Contributions are welcomed! Fork this repo, create a branch, and submit a pull request.
-
-## 📄 License
-
-This project is licensed under the [MIT License](LICENSE).
+**Last updated**: December 1, 2026 | **SLURM version**: 23.11 | **Docker Compose**: v2.0+

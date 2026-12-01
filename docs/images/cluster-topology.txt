@@ -1,0 +1,306 @@
+SLURM CLUSTER DATA FLOW - Job Lifecycle
+========================================
+
+PHASE 1: JOB SUBMISSION
+=======================
+
+Host Shell:
+  $ docker exec slurmctld sbatch examples/01-simple-cpu-job.sh
+  
+        ║
+        ║ Sends command into slurmctld container
+        ║
+        ▼
+        
+slurmctld Container (sbatch frontend):
+  
+  Read job script:
+    ├─ Parse shebang: #!/bin/bash
+    ├─ Parse #SBATCH directives:
+    │  ├─ --job-name=simple-cpu
+    │  ├─ --nodes=1
+    │  ├─ --ntasks=1
+    │  ├─ --cpus-per-task=1
+    │  ├─ --mem=256M
+    │  └─ --time=00:05:00
+    └─ Extract script body
+  
+  Create JobDesc:
+    {
+      JobID: (auto-assigned)
+      Name: "simple-cpu"
+      Nodes: 1
+      CPUs: 1
+      Memory: 256M
+      TimeLimit: 300 seconds
+      Script: "/path/to/script.sh"
+      State: SUBMITTED
+    }
+  
+  Submit to slurmctld daemon:
+    └─ Unix socket: /var/run/slurm/slurmctld.sock
+       └─ Transmit JobDesc
+       └─ Return JobID
+       └─ Exit sbatch
+  
+Output to user:
+  Submitted batch job 1
+  
+        ║
+        ║ Return exit code
+        ║
+        ▼
+  
+Host Shell:
+  $ (shows job ID, job submitted)
+
+
+PHASE 2: JOB SCHEDULING (slurmctld Main Loop)
+==============================================
+
+slurmctld Daemon (runs continuously):
+
+  Timer: 15 seconds (default schedule cycle)
+  
+  ╔═════════════════════════════════════════════════╗
+  ║           SCHEDULER CYCLE START                 ║
+  ╚═════════════════════════════════════════════════╝
+  
+  1. Load pending jobs:
+     └─ Read job queue
+     └─ Find jobs in SUBMITTED state
+     └─ Found: Job 1 (simple-cpu)
+  
+  2. Check resource availability:
+     ├─ Query node c1: "Available?"
+     │  ├─ Has 4 CPUs, 4GB memory
+     │  ├─ Current usage: 0 CPUs, 0 memory
+     │  └─ Requested: 1 CPU, 256MB
+     │      → YES, resources available ✓
+     │
+     └─ No need to check c2
+  
+  3. Allocate resources:
+     ├─ Assign Job 1 to c1
+     ├─ Update JobDesc:
+     │  └─ State: RUNNING
+     │  └─ AssignedNode: c1
+     │  └─ AllocCPU: 1
+     │  └─ AllocMem: 256M
+     └─ Change job state: SUBMITTED → RUNNING
+  
+  4. Log to slurmdbd:
+     └─ RPC: LogJob(JobID=1, State=RUNNING, Nodes=c1, CPUs=1, ...)
+        
+        ║
+        ║ Internal network call (172.18.0.3)
+        ║
+        ▼
+     
+     slurmdbd (Accounting Daemon):
+     └─ Receives: Job 1 state change
+     └─ Formats: MySQL INSERT statement
+     └─ Executes SQL:
+        
+        INSERT INTO jobs (jobid, name, state, nodes, cpus, mem, start_time)
+        VALUES (1, 'simple-cpu', 'RUNNING', 'c1', 1, 256, now());
+        
+        ║
+        ║ Database call (172.18.0.4)
+        ║
+        ▼
+     
+     MySQL:
+     └─ Stores job record
+     └─ Persists to disk
+  
+  5. Launch on compute node:
+     └─ RPC to slurmd on c1: LaunchJob(JobID=1, Script="/data/job.sh", ...)
+        
+        ║
+        ║ Network RPC (172.18.0.5 port 6818)
+        ║
+        ▼
+     
+     slurmd on c1 (Compute Node Daemon):
+     └─ Receives launch request
+     └─ Create job environment:
+        ├─ Create cgroup (resource isolation)
+        ├─ Allocate 1 CPU core to cgroup
+        ├─ Allocate 256M memory to cgroup
+        ├─ Set environment variables:
+        │  ├─ SLURM_JOB_ID=1
+        │  ├─ SLURM_CPUS_PER_TASK=1
+        │  ├─ SLURM_MEM_MB=256
+        │  └─ ... (25+ SLURM_* variables)
+        ├─ Open output file: /data/slurm-1.out
+        ├─ Redirect stdout/stderr → /data/slurm-1.out
+        └─ Fork child process
+           └─ Exec: /bin/bash /data/slurm-1.sh
+  
+  6. Continue scheduler loop:
+     └─ Check for completed jobs (COMPLETED, FAILED)
+     └─ Update node status
+     └─ Sleep 15 seconds
+     └─ Repeat
+  
+  ╔═════════════════════════════════════════════════╗
+  ║           SCHEDULER CYCLE END                   ║
+  ╚═════════════════════════════════════════════════╝
+
+
+PHASE 3: JOB EXECUTION (slurmd on c1)
+=====================================
+
+Inside cgroup (c1):
+
+  Exec bash script:
+  
+    $ /bin/bash /data/slurm-1.sh
+    
+    └─ Script runs with constraints:
+       ├─ Max 1 CPU core (enforced by cgroup)
+       ├─ Max 256MB memory (enforced by cgroup)
+       └─ Stdout → /data/slurm-1.out
+  
+    Script execution:
+    ├─ echo "========================================"
+    ├─ echo "Simple CPU Job - Example 1"
+    ├─ echo "========================================"
+    ├─ echo "Job ID: $SLURM_JOB_ID"              [outputs: 1]
+    ├─ echo "Hostname: $(hostname)"               [outputs: c1]
+    ├─ uname -a                                   [outputs: kernel info]
+    └─ python3 -c 'print("Hello from SLURM")'    [outputs: hello]
+  
+  File on disk (host machine):
+    /tmp/slurm-emulation/data/slurm-1.out:
+    
+    ========================================
+    Simple CPU Job - Example 1
+    ========================================
+    
+    Job Information:
+      Job ID: 1
+      Hostname: c1
+      CPUs: 1
+    
+    System Information:
+    Linux c1 5.15.0-69-generic #76-Ubuntu SMP x86_64 GNU/Linux
+    
+    Python hello: Hello from SLURM
+  
+  Process completes:
+    └─ Exit code: 0 (success)
+    └─ Report to slurmctld
+    └─ Cleanup cgroup
+    └─ Update job state
+
+
+PHASE 4: JOB COMPLETION (slurmctld)
+===================================
+
+slurmctld notices job completion:
+
+  Next scheduler cycle:
+  ├─ Query c1: "What jobs finished?"
+  └─ Receives: Job 1 finished, exit_code=0
+  
+  Update job state:
+  ├─ JobID 1: RUNNING → COMPLETED
+  ├─ Set: ExitCode=0:0 (exit_code:signal)
+  ├─ Set: CompletionTime=now()
+  └─ Update accounting
+  
+  Log completion:
+  └─ RPC to slurmdbd:
+     
+     UPDATE jobs SET state='COMPLETED', exit_code=0 WHERE jobid=1;
+     
+     ║
+     ║ Database update
+     ║
+     ▼
+  
+  MySQL:
+  └─ Persists job completion record
+
+
+PHASE 5: USER RETRIEVES RESULTS (Host)
+======================================
+
+User views cluster status:
+  $ docker exec slurmctld squeue
+  
+  JOBID NAME USER ST TIME NODES NODELIST
+     1 simple-cpu root CD 0:05 1 c1
+     
+  (Job shows CD = COMPLETED, Time = 5 seconds)
+
+User retrieves output:
+  $ cat /data/slurm-1.out
+  
+  ========================================
+  Simple CPU Job - Example 1
+  ========================================
+  ...
+  (shows job output)
+
+User reviews accounting:
+  $ docker exec slurmctld sacct --jobs=1
+  
+  JobID   JobName      Partition  Account  State ExitCode
+      1 simple-cpu    normal             COMPLETED 0:0
+      
+  (Shows final state and exit code)
+
+
+TIMING SUMMARY
+==============
+
+User submits:              T+0s
+  │ (sbatch creates JobDesc)
+  │
+slurmctld receives:        T+0.1s
+  │ (puts in queue, next scheduler cycle)
+  │
+Scheduler cycle runs:      T+15s (default)
+  │ (allocates resources, starts job)
+  │
+slurmd launches on c1:     T+15.5s
+  │ (bash script starts executing)
+  │
+Job runs:                  T+15.5s to T+20s
+  │ (script executes, writes output)
+  │
+Job completes:            T+20s
+  │ (exit code captured)
+  │
+slurmctld notices:        T+35s (next cycle)
+  │ (updates job state)
+  │
+User views results:       T+35s+
+  (cat slurm-1.out)
+
+
+KEY POINTS
+==========
+
+1. Job submission is FAST (< 1 second)
+   └─ sbatch just creates JobDesc and exits
+   
+2. Job scheduling is DELAYED (up to 15 seconds)
+   └─ slurmctld runs on 15-second cycle
+   └─ Resources checked before launch
+   
+3. Job execution is ISOLATED (cgroups)
+   └─ CPU, memory limits enforced by kernel
+   └─ No resource conflicts with other jobs
+   
+4. Accounting is LOGGED (MySQL)
+   └─ Every job state change persists to DB
+   └─ survives container restart
+   
+5. Job outputs are SHARED (volumes)
+   └─ Written to /data/ inside container
+   └─ Accessible from host at ./data/
+   └─ Persist across cluster restart
