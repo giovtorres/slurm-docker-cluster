@@ -69,4 +69,6 @@ rpmbuild/
 archive/
 .claude/
 *.md
-!README*md
+!README.md
+!FAKE_GPU.md
+!QUICKSTART.md
