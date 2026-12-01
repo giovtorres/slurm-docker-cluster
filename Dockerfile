@@ -343,6 +343,11 @@ RUN set -ex \
          fi; \
          chown slurm:slurm /etc/slurm/gres.conf; \
          chmod 644 /etc/slurm/gres.conf; \
+       elif [ "$GPU_ENABLE" = "fake" ]; then \
+         echo "FAKE GPU mode enabled, installing gres-fake.conf for testing"; \
+         cp /tmp/slurm-config/common/gres-fake.conf /etc/slurm/gres.conf; \
+         chown slurm:slurm /etc/slurm/gres.conf; \
+         chmod 644 /etc/slurm/gres.conf; \
        else \
          echo "GPU support disabled, skipping gres.conf"; \
        fi \
