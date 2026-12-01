@@ -139,13 +139,12 @@ test_simple_job() {
     print_test "Simple CPU job execution"
     
     local job_script="/tmp/test_simple_$RANDOM.sh"
-    local output_dir="/tmp/slurm_test_$$"
+    local output_dir="/data"
     
-    docker exec slurmctld bash -c "mkdir -p $output_dir"
-    
-    # Create simple job script
+    # Create simple job script with explicit output location
     docker exec slurmctld bash -c "cat > $job_script << 'EOF'
 #!/bin/bash
+#SBATCH --output=/data/slurm-%j.out
 echo \"Hostname: \$(hostname)\"
 echo \"Date: \$(date)\"
 echo \"CPU Count: \$(nproc)\"
@@ -155,7 +154,7 @@ EOF
 chmod +x $job_script
 "
     
-    # Submit job
+    # Submit job from /data directory
     local job_id
     job_id=$(docker exec slurmctld bash -c "cd $output_dir && sbatch $job_script 2>/dev/null | awk '{print \$NF}'")
     
@@ -218,12 +217,11 @@ test_multinode_job() {
         return 1
     fi
     
-    local output_dir="/tmp/slurm_multinode_$$"
-    docker exec slurmctld bash -c "mkdir -p $output_dir"
+    local output_dir="/data"
     
     # Submit multi-node job
     local job_id
-    job_id=$(docker exec slurmctld bash -c "cd $output_dir && sbatch -N 2 --wrap='srun hostname' 2>/dev/null | awk '{print \$NF}'")
+    job_id=$(docker exec slurmctld bash -c "cd $output_dir && sbatch -N 2 --output=/data/slurm-%j.out --wrap='srun hostname' 2>/dev/null | awk '{print \$NF}'")
     
     if [ -z "$job_id" ] || ! [[ "$job_id" =~ ^[0-9]+$ ]]; then
         print_fail "Failed to submit multi-node job"
@@ -257,12 +255,11 @@ test_multinode_job() {
 test_job_array() {
     print_test "Job array distribution"
     
-    local output_dir="/tmp/slurm_array_$$"
-    docker exec slurmctld bash -c "mkdir -p $output_dir"
+    local output_dir="/data"
     
     # Submit job array
     local job_id
-    job_id=$(docker exec slurmctld bash -c "cd $output_dir && sbatch --array=1-5 --wrap='echo Task \$SLURM_ARRAY_TASK_ID: \$(hostname)' 2>/dev/null | awk '{print \$NF}' | cut -d_ -f1")
+    job_id=$(docker exec slurmctld bash -c "cd $output_dir && sbatch --array=1-5 --output=/data/slurm-%A_%a.out --wrap='echo Task \$SLURM_ARRAY_TASK_ID: \$(hostname)' 2>/dev/null | awk '{print \$NF}' | cut -d_ -f1")
     
     if [ -z "$job_id" ] || ! [[ "$job_id" =~ ^[0-9]+$ ]]; then
         print_fail "Failed to submit job array"
@@ -313,11 +310,10 @@ test_gpu_allocation() {
     print_info "  ✓ GRES available: $gres_info"
     
     # Submit GPU job
-    local output_dir="/tmp/slurm_gpu_$$"
-    docker exec slurmctld bash -c "mkdir -p $output_dir"
+    local output_dir="/data"
     
     local job_id
-    job_id=$(docker exec slurmctld bash -c "cd $output_dir && sbatch --gres=gpu:1 --wrap='echo GPU Job' 2>/dev/null | awk '{print \$NF}'")
+    job_id=$(docker exec slurmctld bash -c "cd $output_dir && sbatch --gres=gpu:1 --output=/data/slurm-%j.out --wrap='echo GPU Job' 2>/dev/null | awk '{print \$NF}'")
     
     if [ -z "$job_id" ] || ! [[ "$job_id" =~ ^[0-9]+$ ]]; then
         print_fail "Failed to submit GPU job"
