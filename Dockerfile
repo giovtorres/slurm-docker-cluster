@@ -331,6 +331,7 @@ RUN set -ex \
     && cp  /tmp/slurm-config/common/burst_buffer.conf /etc/slurm/burst_buffer.conf \
     && cp  /tmp/slurm-config/common/slurm_prolog.sh /etc/slurm/slurm_prolog.sh \
     && cp  /tmp/slurm-config/common/task_prolog.sh /etc/slurm/task_prolog.sh \
+    && cp  /tmp/slurm-config/common/slurm_epilog.sh /etc/slurm/slurm_epilog.sh \
     && if [ -f "/tmp/slurm-config/${MAJOR_MINOR}/cgroup.conf" ]; then \
          echo "Using version-specific cgroup.conf for ${MAJOR_MINOR}"; \
          cp /tmp/slurm-config/${MAJOR_MINOR}/cgroup.conf /etc/slurm/cgroup.conf; \
@@ -355,6 +356,7 @@ RUN set -ex \
     && chmod 644 /etc/slurm/slurm.conf /etc/slurm/cgroup.conf \
     && chmod 600 /etc/slurm/slurmdbd.conf \
     && chmod 700 /etc/slurm/slurm_prolog.sh \
+    && chmod 700 /etc/slurm/slurm_epilog.sh \
     && chmod 755 /etc/slurm/task_prolog.sh \
     && rm -rf /tmp/slurm-config
 
