@@ -449,6 +449,7 @@ end
 function slurm_bb_post_run(job_id, job_script, uid, gid, job_info)
 	slurm.log_info("slurm_post_run(). job id:%s, job script:%s, uid:%s, gid:%s",
 		job_id, job_script, uid, gid)
+	slurm.log_info("slurm_bb_post_run() doing magic VAST API call to tear down job based qos")
 	local rc, ret_str = sleep_wrapper(1)
 	return rc, ret_str
 end
