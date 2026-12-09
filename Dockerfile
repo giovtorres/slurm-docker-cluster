@@ -326,6 +326,11 @@ RUN set -ex \
        fi \
     && cp /tmp/slurm-config/common/slurmdbd.conf /etc/slurm/slurmdbd.conf \
     && cp /tmp/slurm-config/common/job_submit.lua /etc/slurm/job_submit.lua \
+    && cp  /tmp/slurm-config/common/burst_buffer.lua.example /etc/slurm/burst_buffer.lua.example \
+    && cp  /tmp/slurm-config/common/burst_buffer.lua /etc/slurm/burst_buffer.lua \
+    && cp  /tmp/slurm-config/common/burst_buffer.conf /etc/slurm/burst_buffer.conf \
+    && cp  /tmp/slurm-config/common/slurm_prolog.sh /etc/slurm/slurm_prolog.sh \
+    && cp  /tmp/slurm-config/common/task_prolog.sh /etc/slurm/task_prolog.sh \
     && if [ -f "/tmp/slurm-config/${MAJOR_MINOR}/cgroup.conf" ]; then \
          echo "Using version-specific cgroup.conf for ${MAJOR_MINOR}"; \
          cp /tmp/slurm-config/${MAJOR_MINOR}/cgroup.conf /etc/slurm/cgroup.conf; \
@@ -349,12 +354,23 @@ RUN set -ex \
     && chown slurm:slurm /etc/slurm/slurm.conf /etc/slurm/cgroup.conf /etc/slurm/slurmdbd.conf /etc/slurm/job_submit.lua \
     && chmod 644 /etc/slurm/slurm.conf /etc/slurm/cgroup.conf \
     && chmod 600 /etc/slurm/slurmdbd.conf \
+    && chmod 700 /etc/slurm/slurm_prolog.sh \
+    && chmod 755 /etc/slurm/task_prolog.sh \
     && rm -rf /tmp/slurm-config
 
 COPY --chown=slurm:slurm --chmod=0600 examples /root/examples
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+RUN groupadd -g 1002 lgerhard && \
+    useradd -u 1002 -g lgerhard -m -s /bin/bash lgerhard
+
+RUN mkdir -p /home/lgerhard && \
+    chown 1002:1002  /home/lgerhard
+COPY sleep.sh /home/lgerhard/sleep.sh
+RUN chown 1002:1002 /home/lgerhard/sleep.sh && \
+    chmod u+x  /home/lgerhard/sleep.sh
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 
