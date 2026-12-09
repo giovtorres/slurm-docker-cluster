@@ -44,6 +44,7 @@ services:
       - etc_munge:/etc/munge
       - etc_slurm:/etc/slurm
       - var_log_slurm:/var/log/slurm
+      - ./slurm_logs:/home/lgerhard/:rwx
     expose:
       - "6819"
     depends_on:
