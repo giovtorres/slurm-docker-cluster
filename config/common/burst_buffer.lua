@@ -313,21 +313,11 @@ function slurm_bb_data_in(job_id, job_script, uid, gid, job_info)
 	slurm.log_info("slurm_bb_data_in(). job id:%s, job script:%s, uid:%s, gid:%s",
 		job_id, job_script, uid, gid)
 	local rc, value, unit = _parse_job_script(job_script)
+	local account = job_info.account
+	local uid = job_info.user_id
 	slurm.log_info("QSS return code %s values %s, units %s", rc, value, unit)
-        slurm.log_info("slurm_bb_data_in() doing magic VAST API call")
-        -- get list of nodes
-	local scontrol = string.format("/usr/bin/scontrol show hostnames %s", job_info["nodes"])
-        slurm.log_info("Running %s", scontrol)
-        local fd = io.popen(scontrol)
-        local nodelist = {}
-
-        for node in fd:lines() do
-                nodelist[#nodelist + 1] = node
-        end
-        fd:close()
-        for i,v in ipairs(nodelist) do
-                slurm.log_info("slurm_bb_pre_run: node(%u)=%s", i, v)
-        end
+	slurm.log_info("slurm_bb_data_in() stand in for call to validate value from iris for user %s account %s asking for value %s units %s",uid,account,value,unit)
+        slurm.log_info("slurm_bb_data_in() stand in for magic VAST API call")
 
 	return rc, value, unit
 end
