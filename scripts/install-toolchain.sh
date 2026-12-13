@@ -34,7 +34,10 @@ mpi_hash=$(ensure_installed "openmpi@=$OPENMPI_VERSION schedulers=slurm %$gcc_ha
 
 modules=()
 for hash in "$gcc_hash" "$mpi_hash"; do
-    path=$(spack module lmod find --full-path "$hash")
+    if ! path=$(spack module lmod find --full-path "$hash" 2>/dev/null); then
+        spack module lmod refresh -y "$hash"
+        path=$(spack module lmod find --full-path "$hash")
+    fi
     package=${path%/*}
     name=${path##*/}
     modules+=("${package##*/}/${name%.lua}")

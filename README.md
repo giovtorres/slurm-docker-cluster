@@ -216,11 +216,12 @@ To install the HPC toolchain (GCC 15.2.0 with OpenMP and Open MPI 5.0.8 with Slu
 make install-toolchain
 ```
 
-Run this with the cluster up. Use the `module load` command printed by the installer in your shell or Slurm job, then compile and run your program:
+Run this with the cluster up. In a controller shell, use the `module load` command printed by the installer. Compile in the shared `/data` directory and launch the program in a Slurm allocation:
 
 ```bash
 mpicxx -O2 -fopenmp app.cpp -o app
-mpirun --allow-run-as-root ./app
+salloc --nodes=2 --ntasks-per-node=1 --cpus-per-task=2 \
+  env OMP_NUM_THREADS=2 mpirun --allow-run-as-root --bind-to none ./app
 ```
 
 To add a custom modulefile outside of Spack, drop a `.lua` file into the `opt_modulefiles` volume — it appears immediately on all nodes without a restart:
