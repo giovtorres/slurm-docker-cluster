@@ -1,4 +1,4 @@
-.PHONY: help build build-no-cache up start down clean logs test test-monitoring test-gpu test-ondemand status shell logs-slurmctld logs-slurmdbd update-slurm reload-slurm version set-version build-all test-all test-version rebuild jobs quick-test run-examples scale-cpu-workers scale-gpu-workers
+.PHONY: help build build-no-cache up start down clean logs test test-monitoring test-gpu pin-cpu-workers install-toolchain test-ondemand status shell logs-slurmctld logs-slurmdbd update-slurm reload-slurm version set-version build-all test-all test-version rebuild jobs quick-test run-examples scale-cpu-workers scale-gpu-workers
 
 # Default target
 .DEFAULT_GOAL := help
@@ -43,6 +43,7 @@ help:  ## Show this help message
 	@printf "  ${CYAN}%-20s${RESET} %s\n" "scale-cpu-workers" "Scale CPU workers (requires N=...)"
 	@printf "  ${CYAN}%-20s${RESET} %s\n" "scale-gpu-workers" "Scale GPU workers (requires N=...)"
 	@printf "  ${CYAN}%-20s${RESET} %s\n" "rebuild" "Clean, rebuild, and start"
+	@printf "  ${CYAN}%-20s${RESET} %s\n" "install-toolchain" "Install GCC (OpenMP) and Open MPI 5 via Spack"
 	@echo ""
 	@echo "Quick Commands:"
 	@printf "  ${CYAN}%-15s${RESET} %s\n" "jobs" "View job queue"
@@ -99,6 +100,13 @@ build-no-cache:  ## Build Docker images without cache
 
 up:  ## Start containers (auto-enables monitoring if ELASTICSEARCH_HOST is set in .env)
 	docker compose $(PROFILE_FLAG) up -d
+	./scripts/pin-cpu-workers.sh
+
+pin-cpu-workers:  ## Pin workers to P-cores, daemons/shell to E-cores
+	./scripts/pin-cpu-workers.sh
+
+install-toolchain:  ## Install GCC (with OpenMP) and Open MPI 5 via Spack into /opt/spack
+	./scripts/install-toolchain.sh
 
 down:  ## Stop containers
 	docker compose $(PROFILE_FLAG) down
@@ -110,6 +118,7 @@ logs:  ## Show container logs
 	docker compose logs -f
 
 test:  ## Run test suite
+	bash scripts/test-install-toolchain.sh
 	./test_cluster.sh
 
 test-monitoring:  ## Run monitoring profile test suite

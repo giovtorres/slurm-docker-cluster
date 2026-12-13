@@ -28,6 +28,25 @@ detect_replica_number() {
     return 1
 }
 
+count_allowed_cpus() {
+    awk '
+        $1 == "Cpus_allowed_list:" {
+            count = split($2, ranges, ",")
+            for (i = 1; i <= count; i++) {
+                if (split(ranges[i], endpoints, "-") == 2)
+                    total += endpoints[2] - endpoints[1] + 1
+                else
+                    total++
+            }
+        }
+        END {
+            if (!total)
+                exit 1
+            print total
+        }
+    ' /proc/self/status
+}
+
 echo "---> Starting the MUNGE Authentication service (munged) ..."
 gosu munge /usr/sbin/munged
 
@@ -163,8 +182,13 @@ then
 
     # -Z: dynamic node self-registration with slurmctld
     # Feature=cpu: tag for cpu partition NodeSet matching
+    # CPUs=N: explicit CPU count (overrides hardware detection), so nodes
+    #   pinned to a host cpuset (see scripts/pin-cpu-workers.sh) register
+    #   only the CPUs they can actually use.
+    ALLOWED_CPUS=$(count_allowed_cpus)
+
     exec /usr/sbin/slurmd -Z -Dvvv \
-        --conf "Feature=cpu"
+        --conf "Feature=cpu CPUs=${ALLOWED_CPUS}"
 fi
 
 if [ "$1" = "slurmd-gpu" ]
@@ -188,9 +212,38 @@ then
     echo "---> Dynamic GPU worker registering as: ${NODE_NAME}"
     echo "---> Starting slurmd in dynamic GPU registration mode (-Z)..."
 
-    GPU_COUNT=$(nvidia-smi --query-gpu=count --format=csv,noheader | head -n1)
+    # Keep each worker's device list separate from the shared configuration.
+    GPU_INFO=$(nvidia-smi -q -x)
+    GPU_MINORS=$(awk -F '[<>]' '$2 == "minor_number" && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$GPU_INFO" | sort -nu)
+    GPU_DEVICES=()
+    for minor in $GPU_MINORS; do
+        device="/dev/nvidia${minor}"
+        if [ ! -c "$device" ]; then
+            echo "Error: NVIDIA GPU device $device is missing." >&2
+            exit 1
+        fi
+        GPU_DEVICES+=("$device")
+    done
+    GPU_COUNT=${#GPU_DEVICES[@]}
+    if [ "$GPU_COUNT" -eq 0 ]; then
+        echo "Error: no NVIDIA GPU devices found." >&2
+        exit 1
+    fi
+
+    CONFIG_DIR=/run/slurm-gpu-config
+    mkdir -p "$CONFIG_DIR"
+    for config in /etc/slurm/*; do
+        [ "${config##*/}" = gres.conf ] || ln -sfn "$config" "$CONFIG_DIR/"
+    done
+    {
+        echo "AutoDetect=off"
+        printf 'Name=gpu Type=nvidia File=%s\n' "${GPU_DEVICES[@]}"
+    } > "$CONFIG_DIR/gres.conf"
+    export SLURM_CONF="$CONFIG_DIR/slurm.conf"
+    ALLOWED_CPUS=$(count_allowed_cpus)
+
     exec /usr/sbin/slurmd -Z -Dvvv \
-        --conf "Feature=gpu Gres=gpu:nvidia:${GPU_COUNT}"
+        --conf "Feature=gpu CPUs=${ALLOWED_CPUS} Gres=gpu:nvidia:${GPU_COUNT}"
 fi
 
 exec "$@"

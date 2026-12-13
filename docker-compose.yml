@@ -1,5 +1,6 @@
 services:
   mysql:
+    restart: unless-stopped
     image: mariadb:12
     hostname: mysql
     container_name: mysql
@@ -20,6 +21,7 @@ services:
       start_period: 30s
 
   slurmdbd:
+    restart: unless-stopped
     image: slurm-docker-cluster:${SLURM_VERSION:-26.05.5}
     build:
       context: .
@@ -59,6 +61,7 @@ services:
       start_period: 20s
 
   slurmctld:
+    restart: unless-stopped
     image: slurm-docker-cluster:${SLURM_VERSION:-26.05.5}
     init: true
     command: ["slurmctld"]
@@ -94,6 +97,7 @@ services:
       start_period: 20s
 
   slurmrestd:
+    restart: unless-stopped
     image: slurm-docker-cluster:${SLURM_VERSION:-26.05.5}
     init: true
     command: ["slurmrestd"]
@@ -121,6 +125,7 @@ services:
       start_period: 20s
 
   cpu-worker:
+    restart: unless-stopped
     image: slurm-docker-cluster:${SLURM_VERSION:-26.05.5}
     init: true
     command: ["slurmd-cpu"]
@@ -129,8 +134,10 @@ services:
     environment:
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-slurm}
     volumes:
+      - ./docker-entrypoint.sh:/usr/local/bin/docker-entrypoint.sh:ro,z
       - etc_munge:/etc/munge
       - etc_slurm:/etc/slurm
+      - ./config/common/gres-cpu.conf:/etc/slurm/gres.conf:ro,z
       - slurm_jobdir:/data
       - var_log_slurm:/var/log/slurm
       - home_ood:/home/ood  # shared with OOD for job I/O
@@ -155,6 +162,7 @@ services:
   # GPU compute node (NVIDIA)
   # Requires: GPU_ENABLE=true in .env and nvidia-container-toolkit installed on host
   gpu-worker:
+    restart: unless-stopped
     image: slurm-docker-cluster:${SLURM_VERSION:-26.05.5}
     init: true
     command: ["slurmd-gpu"]
@@ -164,6 +172,7 @@ services:
     environment:
       COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-slurm}
     volumes:
+      - ./docker-entrypoint.sh:/usr/local/bin/docker-entrypoint.sh:ro,z
       - etc_munge:/etc/munge
       - etc_slurm:/etc/slurm
       - slurm_jobdir:/data
@@ -197,6 +206,7 @@ services:
   # Start with: docker compose --profile ondemand up -d
   #   or set OOD_ENABLE=true in .env
   ondemand:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: Dockerfile.ondemand
@@ -229,6 +239,7 @@ services:
   # Start with: docker compose --profile monitoring up -d
   #   or with: make up-with-monitoring
   elasticsearch:
+    restart: unless-stopped
     image: docker.elastic.co/elasticsearch/elasticsearch:9.3.0
     profiles: ["monitoring"]
     container_name: elasticsearch
@@ -252,6 +263,7 @@ services:
 
   # Kibana for visualizing Elasticsearch job completions
   kibana:
+    restart: unless-stopped
     image: docker.elastic.co/kibana/kibana:9.3.0
     profiles: ["monitoring"]
     container_name: kibana
