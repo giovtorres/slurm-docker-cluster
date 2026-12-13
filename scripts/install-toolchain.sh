@@ -78,13 +78,22 @@ else
     spack install -j "$JOBS" $OPENMPI_SPEC
 fi
 
+modules=()
+for spec in "gcc@=${GCC_VERSION}" "openmpi@=${OPENMPI_VERSION} %gcc@=${GCC_VERSION}"; do
+    hashes=$(spack find --format '{hash}' "$spec")
+    hash="/${hashes%%$'\n'*}"
+    if ! module_name=$(spack module lmod find "$hash" 2>/dev/null); then
+        spack module lmod refresh -y "$hash"
+        module_name=$(spack module lmod find "$hash")
+    fi
+    modules+=("$module_name")
+done
+
 echo ""
 echo "Installed toolchain:"
-module load "gcc/${GCC_VERSION}" "openmpi/${OPENMPI_VERSION}"
+module load "${modules[@]}"
 gcc --version | head -n 1
 mpicxx --version | head -n 1
-mpirun --version | head -n 1
 echo ""
-echo "Load on any cluster node with:"
-echo "  module load gcc/${GCC_VERSION} openmpi/${OPENMPI_VERSION}"
+printf 'Load on any cluster node with:\n  module load %s %s\n' "${modules[@]}"
 EOF

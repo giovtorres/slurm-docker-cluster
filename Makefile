@@ -118,6 +118,7 @@ logs:  ## Show container logs
 	docker compose logs -f
 
 test:  ## Run test suite
+	bash scripts/test-install-toolchain.sh
 	./test_cluster.sh
 
 test-monitoring:  ## Run monitoring profile test suite
