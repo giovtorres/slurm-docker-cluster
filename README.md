@@ -210,6 +210,20 @@ Modules are also available in batch jobs without any extra setup:
 sbatch --wrap="module load python/3.14.0 && python3 --version"
 ```
 
+To install the HPC toolchain (GCC 15.2.0 with OpenMP and Open MPI 5.0.8 with Slurm support) into the shared `/opt/spack` volume:
+
+```bash
+make install-toolchain
+```
+
+Then load it interactively or inside Slurm jobs on any node:
+
+```bash
+module load gcc/15.2.0 openmpi/5.0.8
+mpicxx -O2 -fopenmp app.cpp -o app
+mpirun --allow-run-as-root ./app
+```
+
 To add a custom modulefile outside of Spack, drop a `.lua` file into the `opt_modulefiles` volume — it appears immediately on all nodes without a restart:
 
 ```bash
