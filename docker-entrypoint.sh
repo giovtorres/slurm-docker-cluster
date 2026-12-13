@@ -188,7 +188,45 @@ then
     echo "---> Dynamic GPU worker registering as: ${NODE_NAME}"
     echo "---> Starting slurmd in dynamic GPU registration mode (-Z)..."
 
-    GPU_COUNT=$(nvidia-smi --query-gpu=count --format=csv,noheader | head -n1)
+    SLURM_CONFIG=${SLURM_CONF:-/etc/slurm/slurm.conf}
+    SLURM_CONFIG_DIR=$(dirname -- "$SLURM_CONFIG")
+    # Keep the active GRES configuration, including WSL and NVML settings.
+    if grep -Eq '^[[:space:]]*[^#[:space:]]' "$SLURM_CONFIG_DIR/gres.conf" 2>/dev/null; then
+        GPU_COUNTS=$(nvidia-smi --query-gpu=count --format=csv,noheader)
+        GPU_COUNT=${GPU_COUNTS%%$'\n'*}
+    else
+        # Keep each worker's device list separate from the shared configuration.
+        GPU_INFO=$(nvidia-smi -q -x)
+        GPU_MINORS=$(awk -F '[<>]' '$2 == "minor_number" && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$GPU_INFO" | sort -nu)
+        GPU_DEVICES=()
+        for minor in $GPU_MINORS; do
+            device="/dev/nvidia${minor}"
+            if [ ! -c "$device" ]; then
+                echo "Error: NVIDIA GPU device $device is missing." >&2
+                exit 1
+            fi
+            GPU_DEVICES+=("$device")
+        done
+        GPU_COUNT=${#GPU_DEVICES[@]}
+        [ "$GPU_COUNT" -gt 0 ] || { echo "Error: no NVIDIA GPU devices found." >&2; exit 1; }
+
+        SLURM_CONFIG_DIR=$(CDPATH= cd -- "$SLURM_CONFIG_DIR" && pwd)
+        CONFIG_DIR=/run/slurm-gpu-config
+        mkdir -p "$CONFIG_DIR"
+        for config in "$SLURM_CONFIG_DIR"/*; do
+            [ "${config##*/}" = gres.conf ] || ln -sfn "$config" "$CONFIG_DIR/"
+        done
+        {
+            echo "AutoDetect=off"
+            printf 'Name=gpu Type=nvidia File=%s\n' "${GPU_DEVICES[@]}"
+        } > "$CONFIG_DIR/gres.conf"
+        export SLURM_CONF="$CONFIG_DIR/${SLURM_CONFIG##*/}"
+    fi
+    if [[ ! "$GPU_COUNT" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Error: no NVIDIA GPUs found." >&2
+        exit 1
+    fi
+
     exec /usr/sbin/slurmd -Z -Dvvv \
         --conf "Feature=gpu Gres=gpu:nvidia:${GPU_COUNT}"
 fi

@@ -131,6 +131,7 @@ services:
     volumes:
       - etc_munge:/etc/munge
       - etc_slurm:/etc/slurm
+      - ./config/common/gres-cpu.conf:/etc/slurm/gres.conf:ro,z
       - slurm_jobdir:/data
       - var_log_slurm:/var/log/slurm
       - home_ood:/home/ood  # shared with OOD for job I/O
