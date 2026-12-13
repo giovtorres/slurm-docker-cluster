@@ -100,7 +100,7 @@ build-no-cache:  ## Build Docker images without cache
 
 up:  ## Start containers (auto-enables monitoring if ELASTICSEARCH_HOST is set in .env)
 	docker compose $(PROFILE_FLAG) up -d
-	./scripts/pin-cpu-workers.sh || true
+	./scripts/pin-cpu-workers.sh
 
 pin-cpu-workers:  ## Pin workers to P-cores, daemons/shell to E-cores
 	./scripts/pin-cpu-workers.sh

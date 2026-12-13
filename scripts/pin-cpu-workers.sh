@@ -2,8 +2,8 @@
 # pin-cpu-workers.sh - Pin Slurm workers and daemons to host CPU cores
 #
 # Maps Intel hybrid (P+E core) hosts:
-#   - P-cores (highest max MHz) go exclusively to CPU workers c1..c4,
-#     one worker per physical core, both HT threads each.
+#   - CPU workers c1..c4 each get one P-core (highest max MHz),
+#     including all of that core's hardware threads.
 #   - E-cores host the control plane (slurmctld, slurmdbd, slurmrestd,
 #     mysql) and your interactive root shell via SSH.
 #     P-cores are never used by the shell or daemons.
@@ -18,69 +18,85 @@
 set -euo pipefail
 
 P_WORKERS=${P_WORKERS:-4}
-
-# Detect cores: a physical core is a P-core if its max MHz equals the
-# highest max MHz on the system.
-mapfile -t CORE_MAX_MHZ < <(lscpu -p=CORE,MAXMHZ | grep -v '^#' | awk -F, '{if ($2 > m[$1]) m[$1]=$2} END {for (c in m) print c, m[c]}' | sort -n)
-MAX_MHZ=$(awk '{print $2}' <<<"${CORE_MAX_MHZ[@]}" | sort -n | tail -1)
-
-p_cpus=() e_cpus=()
-for entry in "${CORE_MAX_MHZ[@]}"; do
-    core=${entry% *}
-    mhz=${entry#* }
-    mapfile -t cpus < <(lscpu -p=CPU,CORE | grep -v '^#' | awk -F, -v c="$core" '$2 == c {print $1}')
-    if (( $(printf '%.0f' "$mhz") >= $(printf '%.0f' "$MAX_MHZ") )); then
-        p_cpus+=("${cpus[@]}")
-    else
-        e_cpus+=("${cpus[@]}")
-    fi
-done
-
-echo "Detected P-core CPUs: ${p_cpus[*]}"
-echo "Detected E-core CPUs: ${e_cpus[*]}"
-
-if [ "${#p_cpus[@]}" -lt "$P_WORKERS" ]; then
-    echo "Warning: fewer P-cores (${#p_cpus[@]}) than requested workers ($P_WORKERS)" >&2
-fi
-
-# Sanity: P and E cpus must not overlap.
-if [ -n "$(comm -12 <(printf '%s\n' "${p_cpus[@]}" | sort) <(printf '%s\n' "${e_cpus[@]}" | sort))" ]; then
-    echo "Error: P/E core detection produced overlapping CPU lists" >&2
+if [[ ! "$P_WORKERS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: P_WORKERS must be a positive integer." >&2
     exit 1
 fi
 
-# ---- CPU workers: one per P-core, all HT threads of that core ----
-# Group the P-core CPUs (2 per core on HT parts) into consecutive pairs.
+# Detect cores: a physical core is a P-core if its max MHz equals the
+# highest max MHz on the system.
+topology=$(LC_ALL=C lscpu --online --parse=CPU,SOCKET,CORE,MAXMHZ)
+core_sets=$(awk -F, '
+    /^#/ { next }
+    $1 !~ /^[0-9]+$/ || $2 == "" || $3 == "" || $4 + 0 <= 0 { invalid = 1; next }
+    {
+        core = $2 "," $3
+        cpus[core] = (core in cpus ? cpus[core] "," : "") $1
+        if ($4 + 0 > mhz[core])
+            mhz[core] = $4 + 0
+        if ($4 + 0 > max_mhz)
+            max_mhz = $4 + 0
+    }
+    END {
+        if (!invalid)
+            for (core in cpus)
+                print (mhz[core] == max_mhz ? "P" : "E"), cpus[core]
+    }
+' <<< "$topology" | sort -k2,2n)
+
+p_cores=() e_cores=()
+while read -r kind cpus; do
+    if [ "$kind" = P ]; then
+        p_cores+=("$cpus")
+    elif [ "$kind" = E ]; then
+        e_cores+=("$cpus")
+    fi
+done <<< "$core_sets"
+
+if [ "${#p_cores[@]}" -eq 0 ] || [ "${#e_cores[@]}" -eq 0 ]; then
+    echo "Skipping CPU pinning: no P-core and E-core split detected."
+    exit 0
+fi
+
+echo "Detected P-core CPU sets: ${p_cores[*]}"
+echo "Detected E-core CPU sets: ${e_cores[*]}"
+
+# Validate all worker assignments before applying any cpuset updates.
+workers=()
+for ((worker = 1; worker <= P_WORKERS; worker++)); do
+    container="slurm-cpu-worker-$worker"
+    if ! docker inspect "$container" >/dev/null 2>&1; then
+        continue
+    fi
+    if [ "$worker" -gt "${#p_cores[@]}" ]; then
+        echo "Error: no P-core available for $container (${#p_cores[@]} detected)." >&2
+        exit 1
+    fi
+    workers+=("$worker")
+done
+
 changed=""
-i=0
-for worker in $(seq 1 "$P_WORKERS"); do
-    cpus="${p_cpus[$((i * 2))]}"
-    if [ -n "${p_cpus[$((i * 2 + 1))]:-}" ]; then
-        cpus+=",$(printf '%s' "${p_cpus[$((i * 2 + 1))]}")"
+for worker in "${workers[@]}"; do
+    container="slurm-cpu-worker-$worker"
+    cpus="${p_cores[worker - 1]}"
+    cur=$(docker inspect -f '{{.HostConfig.CpusetCpus}}' "$container")
+    if [ "$cur" != "$cpus" ]; then
+        docker update --cpuset-cpus="$cpus" "$container" >/dev/null
+        changed+="$container "
+        echo "$container -> CPUs $cpus (restarting)"
+    else
+        echo "$container already pinned to CPUs $cpus"
     fi
-    if docker inspect "slurm-cpu-worker-$worker" >/dev/null 2>&1; then
-        cur=$(docker inspect -f '{{.HostConfig.CpusetCpus}}' "slurm-cpu-worker-$worker")
-        if [ "$cur" != "$cpus" ]; then
-            docker update --cpuset-cpus="$cpus" "slurm-cpu-worker-$worker" >/dev/null
-            changed+="slurm-cpu-worker-$worker "
-            echo "slurm-cpu-worker-$worker -> CPUs $cpus (restarting)"
-        else
-            echo "slurm-cpu-worker-$worker already pinned to CPUs $cpus"
-        fi
-    fi
-    i=$((i + 1))
 done
 
 # ---- Control plane: E-cores only ----
-E_LIST=$(IFS=,; echo "${e_cpus[*]}")
+E_LIST=$(IFS=,; echo "${e_cores[*]}")
 for c in slurmctld slurmdbd slurmrestd mysql; do
     if docker inspect "$c" >/dev/null 2>&1; then
         cur=$(docker inspect -f '{{.HostConfig.CpusetCpus}}' "$c")
         if [ "$cur" != "$E_LIST" ]; then
             docker update --cpuset-cpus="$E_LIST" "$c" >/dev/null
             echo "$c -> CPUs $E_LIST"
-            case $c in slurm-gpu-worker-*) changed+="$c ";;
-            esac
         fi
     fi
 done
@@ -93,7 +109,7 @@ done
 # worker therefore gets the full CPU set and may share P-cores with the
 # CPU workers.
 if docker inspect "slurm-gpu-worker-1" >/dev/null 2>&1; then
-    ALL_CPUS="0-$(( $(nproc) - 1 ))"
+    ALL_CPUS=$(awk -F, '$1 ~ /^[0-9]+$/ { print $1 }' <<< "$topology" | paste -sd, -)
     cur=$(docker inspect -f '{{.HostConfig.CpusetCpus}}' "slurm-gpu-worker-1")
     if [ "$cur" != "$ALL_CPUS" ]; then
         docker update --cpuset-cpus="$ALL_CPUS" "slurm-gpu-worker-1" >/dev/null
