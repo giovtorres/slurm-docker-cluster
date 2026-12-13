@@ -163,8 +163,13 @@ then
 
     # -Z: dynamic node self-registration with slurmctld
     # Feature=cpu: tag for cpu partition NodeSet matching
+    # CPUs=N: explicit CPU count (overrides hardware detection), so nodes
+    #   pinned to a host cpuset (see scripts/pin-cpu-workers.sh) register
+    #   only the CPUs they can actually use.
+    ALLOWED_CPUS=$(awk '/Cpus_allowed_list/ {n=0; split($2, r, ","); for (i in r) {split(r[i], p, "-"); n += p[2] - p[1] + 1} print n}' /proc/self/status)
+
     exec /usr/sbin/slurmd -Z -Dvvv \
-        --conf "Feature=cpu"
+        --conf "Feature=cpu CPUs=${ALLOWED_CPUS}"
 fi
 
 if [ "$1" = "slurmd-gpu" ]
@@ -189,8 +194,10 @@ then
     echo "---> Starting slurmd in dynamic GPU registration mode (-Z)..."
 
     GPU_COUNT=$(nvidia-smi --query-gpu=count --format=csv,noheader | head -n1)
+    ALLOWED_CPUS=$(awk '/Cpus_allowed_list/ {n=0; split($2, r, ","); for (i in r) {split(r[i], p, "-"); n += p[2] - p[1] + 1} print n}' /proc/self/status)
+
     exec /usr/sbin/slurmd -Z -Dvvv \
-        --conf "Feature=gpu Gres=gpu:nvidia:${GPU_COUNT}"
+        --conf "Feature=gpu CPUs=${ALLOWED_CPUS} Gres=gpu:nvidia:${GPU_COUNT}"
 fi
 
 exec "$@"
